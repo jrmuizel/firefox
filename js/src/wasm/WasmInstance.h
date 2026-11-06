@@ -425,6 +425,10 @@ class alignas(16) Instance {
     hasAllocationMetadataBuilder_ = hasBuilder;
   }
 
+  // Reset the state of this instance's allocation sites, see
+  // JitScript::resetAllocSites.
+  void resetAllocSites(bool resetNurserySites, bool resetPretenuredSites);
+
   int32_t computeInitialHotnessCounter(uint32_t funcIndex,
                                        size_t codeSectionSize);
   void resetHotnessCounter(uint32_t funcIndex);

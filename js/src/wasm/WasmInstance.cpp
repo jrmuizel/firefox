@@ -2973,6 +2973,22 @@ Instance::~Instance() {
   MOZ_ASSERT(pendingException_.isNull());
 }
 
+void Instance::resetAllocSites(bool resetNurserySites,
+                               bool resetPretenuredSites) {
+  MOZ_ASSERT(resetNurserySites || resetPretenuredSites);
+
+  // Wasm code reads the site state on every allocation, so unlike JS there is
+  // no compiled code to invalidate.
+  uint32_t allocSitesCount = codeTailMeta().numAllocSites;
+  for (uint32_t i = 0; i < allocSitesCount; i++) {
+    gc::AllocSite& site = allocSites_[i];
+    if ((resetNurserySites && site.initialHeap() == gc::Heap::Default) ||
+        (resetPretenuredSites && site.initialHeap() == gc::Heap::Tenured)) {
+      site.maybeResetState();
+    }
+  }
+}
+
 void Instance::setInterrupt() { interrupt_ = true; }
 
 bool Instance::isInterrupted() const { return interrupt_; }

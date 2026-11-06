@@ -18,6 +18,7 @@
 #include "js/shadow/Zone.h"  // JS::shadow::Zone
 #include "vm/Runtime.h"
 #include "vm/Time.h"
+#include "wasm/WasmInstance.h"
 
 #include "debugger/DebugAPI-inl.h"
 #include "gc/GC-inl.h"
@@ -468,6 +469,12 @@ void Zone::discardJitCode(JS::GCContext* gcx,
   for (RealmsInZoneIter r(this); !r.done(); r.next()) {
     if (!r->jitRealm().isPreservingCode()) {
       r->jitRealm().purgeIonCacheIRStubInfo();
+    }
+    if (resetAllocSites) {
+      for (auto iter = r->wasm.instances().iter(); !iter.done(); iter.next()) {
+        iter.get()->resetAllocSites(options.resetNurseryAllocSites,
+                                    options.resetPretenuredAllocSites);
+      }
     }
   }
 
