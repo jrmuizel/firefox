@@ -8018,19 +8018,49 @@ bool FunctionCompiler::emitRefFunc() {
 
   uint32_t bytecodeOffset = readBytecodeOffset();
 
+  // Use the function object cached on the instance if there is one, and
+  // otherwise call into the runtime to create it.
+  MDefinition* cachedFunc = loadCachedRefFunc(funcIndex);
+  MDefinition* nullRef = constantNullRef(MaybeRefType());
+  if (!cachedFunc || !nullRef) {
+    return false;
+  }
+  MDefinition* isCached =
+      compare(cachedFunc, nullRef, JSOp::Ne, MCompare::Compare_WasmAnyRef);
+  if (!isCached) {
+    return false;
+  }
+
+  MBasicBlock* elseBlock;
+  if (!branchAndStartThen(isCached, &elseBlock)) {
+    return false;
+  }
+  DefVector cachedResults;
+  if (!cachedResults.append(cachedFunc) || !pushDefs(cachedResults) ||
+      !switchToElse(elseBlock, &elseBlock)) {
+    return false;
+  }
+
+  curBlock_->setFrequency(Frequency::Unlikely);
   MDefinition* funcIndexArg = constantI32(int32_t(funcIndex));
   if (!funcIndexArg) {
     return false;
   }
-
-  // The return value here is either null, denoting an error, or a short-lived
-  // pointer to a location containing a possibly-null ref.
   MDefinition* ret;
   if (!emitInstanceCall1(bytecodeOffset, SASigRefFunc, funcIndexArg, &ret)) {
     return false;
   }
+  DefVector callResults;
+  if (!callResults.append(ret) || !pushDefs(callResults)) {
+    return false;
+  }
 
-  iter().setResult(ret);
+  DefVector results;
+  if (!joinIfElse(elseBlock, &results)) {
+    return false;
+  }
+  MOZ_ASSERT(results.length() == 1);
+  iter().setResult(results[0]);
   return true;
 }
 
