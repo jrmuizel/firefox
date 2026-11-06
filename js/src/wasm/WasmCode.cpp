@@ -715,6 +715,16 @@ bool Code::finishTier2(UniqueCodeBlock tier2CodeBlock,
                      mode_ == CompileMode::LazyTiering);
   MOZ_RELEASE_ASSERT(hasCompleteTier2_ == false &&
                      tier2CodeBlock->tier() == Tier::Optimized);
+  // The link data of partial tier-2 blocks is not kept, so copy the far jumps
+  // needed by repointFarJumpIslands. This is only an optimization, so ignore
+  // OOM.
+  CallFarJumpVector farJumps;
+  if (mode_ == CompileMode::LazyTiering && tier2LinkData) {
+    if (!farJumps.appendAll(tier2LinkData->callFarJumps)) {
+      farJumps.clear();
+    }
+  }
+
   // Acquire the write guard before we start mutating anything. We hold this
   // for the minimum amount of time necessary.
   CodeBlock* tier2CodePointer;
@@ -773,6 +783,10 @@ bool Code::finishTier2(UniqueCodeBlock tier2CodeBlock,
       }
     }
 
+    if (mode_ == CompileMode::LazyTiering) {
+      repointFarJumpIslands(guard, *tier2CodePointer, farJumps);
+    }
+
     // Update jump vectors with pointers to tier-2 lazy entry stubs, if any.
     if (stub2Index) {
       const CodeBlock& block = *guard->blocks[*stub2Index];
@@ -801,6 +815,75 @@ bool Code::finishTier2(UniqueCodeBlock tier2CodeBlock,
     }
   }
   return true;
+}
+
+#ifdef JS_CODEGEN_X64
+// Re-point the `jmp rel32` at the start of `island` to `target` with a single
+// aligned store, so that threads concurrently executing it see either the old
+// or the new target.
+static void PatchFarJumpIsland(uint8_t* island, const uint8_t* target) {
+  constexpr size_t JmpRel32Size = 5;
+  MOZ_ASSERT(island[0] == 0xE9);
+  MOZ_ASSERT(uintptr_t(island) % FarJumpIslandPatchSize == 0);
+  intptr_t rel = target - (island + JmpRel32Size);
+  MOZ_RELEASE_ASSERT(rel == intptr_t(int32_t(rel)));
+
+  uint64_t word;
+  memcpy(&word, island, sizeof(word));
+  constexpr uint64_t Rel32Mask = uint64_t(UINT32_MAX) << 8;
+  word = (word & ~Rel32Mask) | (uint64_t(uint32_t(int32_t(rel))) << 8);
+  __atomic_store_n(reinterpret_cast<uint64_t*>(island), word, __ATOMIC_RELAXED);
+}
+#endif
+
+void Code::repointFarJumpIslands(const WriteGuard& guard,
+                                 const CodeBlock& block,
+                                 const CallFarJumpVector& farJumps) const {
+#ifdef JS_CODEGEN_X64
+  MOZ_ASSERT(mode_ == CompileMode::LazyTiering);
+  // Code can only be patched while it may be executing if it is not
+  // write-protected.
+  if (jit::JitOptions.writeProtectCode) {
+    return;
+  }
+
+  FarJumpIslandMap& stale = guard->staleFarJumpIslands;
+  for (const CodeRange& cr : block.codeRanges) {
+    if (!cr.isFunction()) {
+      continue;
+    }
+    FarJumpIslandMap::Ptr p = stale.lookup(cr.funcIndex());
+    if (!p) {
+      continue;
+    }
+    for (uint8_t* island : p->value()) {
+      PatchFarJumpIsland(island, block.base() + cr.funcUncheckedCallEntry());
+    }
+    stale.remove(p);
+  }
+
+  constexpr size_t JmpRel32Size = 5;
+  for (const CallFarJump& far : farJumps) {
+    uint8_t* island = block.base() + far.jumpOffset - JmpRel32Size;
+    if (uintptr_t(island) % FarJumpIslandPatchSize != 0) {
+      continue;
+    }
+    const CodeBlock& calleeBlock = funcCodeBlock(far.targetFuncIndex);
+    if (calleeBlock.tier() == Tier::Optimized) {
+      // The callee tiered up after this block was linked.
+      PatchFarJumpIsland(island, calleeBlock.base() +
+                                     calleeBlock.codeRange(far.targetFuncIndex)
+                                         .funcUncheckedCallEntry());
+      continue;
+    }
+    FarJumpIslandMap::AddPtr p = stale.lookupForAdd(far.targetFuncIndex);
+    if (!p && !stale.add(p, far.targetFuncIndex,
+                         Vector<uint8_t*, 0, SystemAllocPolicy>())) {
+      continue;
+    }
+    (void)p->value().append(island);
+  }
+#endif
 }
 
 bool Code::addCodeBlock(const WriteGuard& guard, UniqueCodeBlock block,

@@ -262,12 +262,30 @@ bool ModuleGenerator::linkCallSites() {
         OffsetMap::AddPtr p =
             existingCallFarJumps.lookupForAdd(target.funcIndex());
         if (!p) {
+#ifdef JS_CODEGEN_X64
+          // Islands jumping out of a lazily tiered block may be re-pointed
+          // when the callee tiers up (see Code::repointFarJumpIslands), which
+          // requires the jump to be patchable with a single aligned store.
+          bool patchable = mode() == CompileMode::LazyTiering &&
+                           !funcIsCompiledInBlock(target.funcIndex());
+          if (patchable) {
+            masm_->nopAlign(FarJumpIslandPatchSize);
+          }
+#endif
           Offsets offsets;
           offsets.begin = masm_->currentOffset();
           if (!callFarJumps_.emplaceBack(target.funcIndex(),
                                          masm_->farJumpWithPatch().offset())) {
             return false;
           }
+#ifdef JS_CODEGEN_X64
+          if (patchable) {
+            while (masm_->currentOffset() - offsets.begin <
+                   FarJumpIslandPatchSize) {
+              masm_->breakpoint();
+            }
+          }
+#endif
           offsets.end = masm_->currentOffset();
           if (masm_->oom()) {
             return false;

@@ -35,6 +35,7 @@
 #include "gc/Memory.h"
 #include "jit/ProcessExecutableMemory.h"
 #include "js/AllocPolicy.h"
+#include "js/HashTable.h"
 #include "js/UniquePtr.h"
 #include "js/Utility.h"
 #include "js/Vector.h"
@@ -353,6 +354,15 @@ enum class TierUpState : uint32_t {
   Requested,
   Finished,
 };
+
+// Size and alignment of a far jump island that can be re-pointed while it may
+// be executing. See Code::repointFarJumpIslands.
+static constexpr uint32_t FarJumpIslandPatchSize = 8;
+
+// Far jump islands keyed by the index of the function they jump to.
+using FarJumpIslandMap =
+    HashMap<uint32_t, Vector<uint8_t*, 0, SystemAllocPolicy>,
+            DefaultHasher<uint32_t>, SystemAllocPolicy>;
 
 struct FuncState {
   mozilla::Atomic<const CodeBlock*> bestTier;
@@ -796,6 +806,10 @@ class Code : public ShareableBase<Code> {
     // Statistics for tiers of code.
     CompileAndLinkStats tier1Stats;
     CompileAndLinkStats tier2Stats;
+
+    // Far jump islands in optimized code blocks that still jump to the
+    // baseline code of their target, waiting for it to tier up.
+    FarJumpIslandMap staleFarJumpIslands;
   };
   using ReadGuard = RWExclusiveData<ProtectedData>::ReadGuard;
   using WriteGuard = RWExclusiveData<ProtectedData>::WriteGuard;
@@ -876,6 +890,15 @@ class Code : public ShareableBase<Code> {
   [[nodiscard]] bool addCodeBlock(const WriteGuard& guard,
                                   UniqueCodeBlock block,
                                   UniqueLinkData maybeLinkData) const;
+
+  // When lazy tiering, calls from a newly optimized code block to functions
+  // outside it go through far jump islands that were linked to the callee's
+  // best code at the time. Re-point islands that jump to baseline code of
+  // functions optimized in `block`, and record the islands of `block` whose
+  // callee only has baseline code so far. `farJumps` are the far jumps of
+  // `block`.
+  void repointFarJumpIslands(const WriteGuard& guard, const CodeBlock& block,
+                             const CallFarJumpVector& farJumps) const;
 
   [[nodiscard]] const LazyFuncExport* lookupLazyFuncExport(
       const WriteGuard& guard, uint32_t funcIndex) const;
