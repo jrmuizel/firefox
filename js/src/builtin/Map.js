@@ -122,6 +122,7 @@ function MapIteratorNext() {
   // Steps 7, 12.
   return retVal;
 }
+SetIsInlinableLargeFunction(MapIteratorNext);
 
 // ES6 final draft 23.1.2.2.
 // Uncloned functions with `$` prefix are allocated as extended function

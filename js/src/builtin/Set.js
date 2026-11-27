@@ -119,6 +119,7 @@ function SetIteratorNext() {
   // Steps 7, 10.d, 12.
   return retVal;
 }
+SetIsInlinableLargeFunction(SetIteratorNext);
 
 // GetSetRecord ( obj )
 //
