@@ -140,7 +140,8 @@ inline JSAtom* JSFunction::infallibleGetUnresolvedName(JSContext* cx) {
 }
 
 /* static */ inline bool JSFunction::getAllocKindForThis(
-    JSContext* cx, js::HandleFunction func, js::gc::AllocKind& allocKind) {
+    JSContext* cx, js::HandleFunction func, JSObject* newTarget,
+    js::gc::AllocKind& allocKind) {
   JSScript* script = getOrCreateScript(cx, func);
   if (!script) {
     return false;
@@ -148,6 +149,26 @@ inline JSAtom* JSFunction::infallibleGetUnresolvedName(JSContext* cx) {
 
   size_t propertyCountEstimate =
       script->immutableScriptData()->propertyCountEstimate;
+
+  // For derived classes, add the properties of the derived class constructors
+  // between |newTarget| and |func|. These are already compiled because they're
+  // running their super() calls.
+  constexpr size_t MaxDerivedClasses = 16;
+  JSObject* current = newTarget;
+  for (size_t i = 0; i < MaxDerivedClasses && current && current != func &&
+                     current->is<JSFunction>();
+       i++) {
+    JSFunction* fun = &current->as<JSFunction>();
+    if (!fun->isDerivedClassConstructor() || !fun->hasBytecode()) {
+      break;
+    }
+    propertyCountEstimate +=
+        fun->nonLazyScript()->immutableScriptData()->propertyCountEstimate;
+    if (fun->hasDynamicPrototype()) {
+      break;
+    }
+    current = fun->staticPrototype();
+  }
 
   // Choose the alloc assuming at least the default NewObjectKind slots, but
   // bigger if our estimate shows we need it.

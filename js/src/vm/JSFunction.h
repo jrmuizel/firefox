@@ -735,7 +735,10 @@ class JSFunction : public js::NativeObject {
 
   // If we're constructing with this function, choose an appropriate
   // allocKind.
+  // |newTarget| may be a derived class constructor whose instances will get
+  // more properties than |func| adds.
   static bool getAllocKindForThis(JSContext* cx, js::HandleFunction func,
+                                  JSObject* newTarget,
                                   js::gc::AllocKind& allocKind);
 
 #if defined(DEBUG) || defined(JS_JITSPEW)

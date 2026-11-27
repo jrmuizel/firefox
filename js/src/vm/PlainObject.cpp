@@ -46,7 +46,7 @@ SharedShape* js::ThisShapeForFunction(JSContext* cx, Handle<JSFunction*> callee,
   }
 
   js::gc::AllocKind allocKind = NewObjectGCKind();
-  if (!JSFunction::getAllocKindForThis(cx, callee, allocKind)) {
+  if (!JSFunction::getAllocKindForThis(cx, callee, newTarget, allocKind)) {
     return nullptr;
   }
 
