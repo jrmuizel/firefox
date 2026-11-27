@@ -618,6 +618,39 @@ const MDefinition* MDefinition::skipObjectGuards() const {
       continue;
     }
 
+    // Look through boxing and the |this| checks of inlined constructors, which
+    // don't change the object either.
+    if (result->isUnbox() && result->type() == MIRType::Object) {
+      result = result->toUnbox()->input();
+      continue;
+    }
+    if (result->isCheckThis()) {
+      result = result->toCheckThis()->thisValue();
+      continue;
+    }
+    if (result->isBox() && result->toBox()->input()->type() == MIRType::Object) {
+      result = result->toBox()->input();
+      continue;
+    }
+    if (result->isCheckReturn()) {
+      // Returns |thisValue| if the returned value is undefined.
+      const MDefinition* rval = result->toCheckReturn()->returnValue();
+      if (rval->isBox() &&
+          rval->toBox()->input()->type() == MIRType::Undefined) {
+        result = result->toCheckReturn()->thisValue();
+        continue;
+      }
+    }
+    if (result->isReturnFromCtor()) {
+      // Returns |object| if the returned value isn't an object.
+      const MDefinition* rval = result->toReturnFromCtor()->value();
+      if (rval->isBox() &&
+          rval->toBox()->input()->type() != MIRType::Object) {
+        result = result->toReturnFromCtor()->object();
+        continue;
+      }
+    }
+
     break;
   }
 

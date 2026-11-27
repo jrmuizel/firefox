@@ -9483,7 +9483,9 @@ class MConstantProto : public MUnaryInstruction,
   // but instead just keep a pointer to it. This means we need to ensure it's
   // not discarded before we try to access it. If this is discarded, we
   // basically just become an MConstant for the object's proto, which is fine.
-  const MDefinition* receiverObject_;
+  // This is updated to skip object guards on first use, because the guards
+  // can be discarded by GVN before the MConstantProto is visited.
+  mutable const MDefinition* receiverObject_;
 
   explicit MConstantProto(MDefinition* protoObject,
                           const MDefinition* receiverObject)
@@ -9518,6 +9520,7 @@ class MConstantProto : public MUnaryInstruction,
     if (receiverObject_->isDiscarded()) {
       return nullptr;
     }
+    receiverObject_ = receiverObject_->skipObjectGuards();
     return receiverObject_;
   }
 };
