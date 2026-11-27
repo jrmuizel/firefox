@@ -956,6 +956,7 @@ class MOZ_RAII InlinableNativeIRGenerator {
   AttachDecision tryAttachMapDelete();
   AttachDecision tryAttachMapSet();
   AttachDecision tryAttachMapSize();
+  AttachDecision tryAttachMapSetIterator(bool isMap, int32_t kind);
   AttachDecision tryAttachDateConstructor();
   AttachDecision tryAttachDateGetTime();
   AttachDecision tryAttachDateGet(DateComponent component);
@@ -1248,6 +1249,7 @@ class MOZ_RAII LambdaIRGenerator : public IRGenerator {
 inline bool BytecodeCallOpCanHaveInlinableNative(JSOp op) {
   return op == JSOp::Call || op == JSOp::CallContent || op == JSOp::New ||
          op == JSOp::NewContent || op == JSOp::CallIgnoresRv ||
+         op == JSOp::CallIter || op == JSOp::CallContentIter ||
          op == JSOp::SpreadCall;
 }
 
