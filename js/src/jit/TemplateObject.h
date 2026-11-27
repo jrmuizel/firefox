@@ -36,6 +36,7 @@ class TemplateObject {
   inline bool isBlockLexicalEnvironmentObject() const;
   inline bool isClassBodyLexicalEnvironmentObject() const;
   inline bool isPlainObject() const;
+  inline bool skipsNurseryFinalize() const;
 
   // The shape should not change. This is true for template objects because
   // they're never exposed to arbitrary script.

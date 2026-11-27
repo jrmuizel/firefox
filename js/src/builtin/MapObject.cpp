@@ -8,6 +8,8 @@
 
 #include "builtin/OrderedHashTableObject.h"
 #include "gc/GCContext.h"
+#include "gc/GCRuntime.h"
+#include "gc/Nursery.h"
 #include "jit/InlinableNatives.h"
 #include "js/MapAndSet.h"
 #include "js/PropertyAndElement.h"  // JS_DefineFunctions
@@ -19,6 +21,7 @@
 #include "vm/Interpreter.h"
 #include "vm/JSContext.h"
 #include "vm/JSObject.h"
+#include "vm/Runtime.h"
 #include "vm/SelfHosting.h"
 #include "vm/SymbolType.h"
 
@@ -216,6 +219,52 @@ MapIteratorObject* MapIteratorObject::create(JSContext* cx,
   return iterobj;
 }
 
+template <typename TableObject, typename IterObject>
+static bool InitIteratorFromJit(TableObject* table, IterObject* iter,
+                                int32_t kind) {
+  AutoUnsafeCallWithABI unsafe;
+
+  // |create| uses the prototype from the table's realm.
+  if (table->nonCCWRealm() != iter->nonCCWRealm()) {
+    return false;
+  }
+
+  if (IsInsideNursery(iter) && !HasRegisteredNurseryIterators(table)) {
+    Nursery& nursery = table->runtimeFromMainThread()->gc.nursery();
+    bool ok;
+    if constexpr (std::is_same_v<TableObject, MapObject>) {
+      ok = nursery.addMapWithNurseryIterators(table);
+    } else {
+      ok = nursery.addSetWithNurseryIterators(table);
+    }
+    if (!ok) {
+      return false;
+    }
+    SetRegisteredNurseryIterators(table, true);
+  }
+
+  typename TableObject::Table(table).initIterator(
+      iter, TableIteratorObject::Kind(kind));
+  return true;
+}
+
+/* static */
+MapIteratorObject* MapIteratorObject::createTemplateObject(JSContext* cx) {
+  Rooted<JSObject*> proto(
+      cx, GlobalObject::getOrCreateMapIteratorPrototype(cx, cx->global()));
+  if (!proto) {
+    return nullptr;
+  }
+  return NewObjectWithGivenProto<MapIteratorObject>(
+      cx, proto, {.newKind = TenuredObject});
+}
+
+/* static */
+bool MapIteratorObject::initFromJit(MapObject* mapobj, MapIteratorObject* iter,
+                                    int32_t kind) {
+  return InitIteratorFromJit(mapobj, iter, kind);
+}
+
 void MapIteratorObject::finalize(JS::GCContext* gcx, JSObject* obj) {
   MOZ_ASSERT(gcx->onMainThread());
   MOZ_ASSERT(!IsInsideNursery(obj));
@@ -364,13 +413,13 @@ const JSFunctionSpec MapObject::methods[] = {
     JS_INLINABLE_FN("has", has, 1, 0, MapHas),
     JS_INLINABLE_FN("set", set, 2, 0, MapSet),
     JS_INLINABLE_FN("delete", delete_, 1, 0, MapDelete),
-    JS_FN("keys", keys, 0, 0),
-    JS_FN("values", values, 0, 0),
+    JS_INLINABLE_FN("keys", keys, 0, 0, MapKeys),
+    JS_INLINABLE_FN("values", values, 0, 0, MapValues),
     JS_FN("clear", clear, 0, 0),
     JS_SELF_HOSTED_FN("forEach", "MapForEach", 2, 0),
     JS_FN("getOrInsert", getOrInsert, 2, 0),
     JS_SELF_HOSTED_FN("getOrInsertComputed", "MapGetOrInsertComputed", 2, 0),
-    JS_FN("entries", entries, 0, 0),
+    JS_INLINABLE_FN("entries", entries, 0, 0, MapEntries),
     // @@iterator is re-defined in finishInit so that it has the
     // same identity as |entries|.
     JS_SYM_FN(iterator, entries, 0, 0),
@@ -1119,6 +1168,24 @@ SetIteratorObject* SetIteratorObject::create(JSContext* cx,
   return iterobj;
 }
 
+/* static */
+SetIteratorObject* SetIteratorObject::createTemplateObject(JSContext* cx) {
+  Rooted<JSObject*> proto(
+      cx, GlobalObject::getOrCreateSetIteratorPrototype(cx, cx->global()));
+  if (!proto) {
+    return nullptr;
+  }
+  return NewObjectWithGivenProto<SetIteratorObject>(
+      cx, proto, {.newKind = TenuredObject});
+}
+
+/* static */
+bool SetIteratorObject::initFromJit(SetObject* setobj, SetIteratorObject* iter,
+                                    int32_t kind) {
+  MOZ_ASSERT(TableIteratorObject::Kind(kind) != Kind::Keys);
+  return InitIteratorFromJit(setobj, iter, kind);
+}
+
 void SetIteratorObject::finalize(JS::GCContext* gcx, JSObject* obj) {
   MOZ_ASSERT(gcx->onMainThread());
   MOZ_ASSERT(!IsInsideNursery(obj));
@@ -1232,7 +1299,7 @@ const JSFunctionSpec SetObject::methods[] = {
     JS_INLINABLE_FN("has", has, 1, 0, SetHas),
     JS_INLINABLE_FN("add", add, 1, 0, SetAdd),
     JS_INLINABLE_FN("delete", delete_, 1, 0, SetDelete),
-    JS_FN("entries", entries, 0, 0),
+    JS_INLINABLE_FN("entries", entries, 0, 0, SetEntries),
     JS_FN("clear", clear, 0, 0),
     JS_SELF_HOSTED_FN("forEach", "SetForEach", 2, 0),
     JS_SELF_HOSTED_FN("union", "SetUnion", 1, 0),
@@ -1242,7 +1309,7 @@ const JSFunctionSpec SetObject::methods[] = {
     JS_SELF_HOSTED_FN("isSubsetOf", "SetIsSubsetOf", 1, 0),
     JS_SELF_HOSTED_FN("isSupersetOf", "SetIsSupersetOf", 1, 0),
     JS_SELF_HOSTED_FN("isDisjointFrom", "SetIsDisjointFrom", 1, 0),
-    JS_FN("values", values, 0, 0),
+    JS_INLINABLE_FN("values", values, 0, 0, SetValues),
     // @@iterator and |keys| re-defined in finishInit so that they have the
     // same identity as |values|.
     JS_FN("keys", values, 0, 0),

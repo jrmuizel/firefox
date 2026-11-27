@@ -313,6 +313,9 @@ bool js::jit::CanInlineNativeCrossRealm(InlinableNative native) {
     case InlinableNative::MapDelete:
     case InlinableNative::MapSet:
     case InlinableNative::MapSize:
+    case InlinableNative::MapEntries:
+    case InlinableNative::MapKeys:
+    case InlinableNative::MapValues:
     case InlinableNative::Number:
     case InlinableNative::NumberParseInt:
     case InlinableNative::NumberToString:
@@ -330,6 +333,8 @@ bool js::jit::CanInlineNativeCrossRealm(InlinableNative native) {
     case InlinableNative::SetDelete:
     case InlinableNative::SetAdd:
     case InlinableNative::SetSize:
+    case InlinableNative::SetEntries:
+    case InlinableNative::SetValues:
     case InlinableNative::SharedArrayBufferByteLength:
     case InlinableNative::String:
     case InlinableNative::StringToString:

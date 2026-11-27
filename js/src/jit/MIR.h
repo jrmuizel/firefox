@@ -2220,6 +2220,36 @@ class MNewIterator : public MUnaryInstruction, public NoTypePolicy::Data {
   bool canRecoverOnBailout() const override { return true; }
 };
 
+// Allocate a new Map or Set iterator for |table|.
+class MNewMapSetIterator : public MBinaryInstruction,
+                           public ObjectPolicy<0>::Data {
+  bool isMap_;
+  int32_t kind_;
+
+  MNewMapSetIterator(MDefinition* table, MConstant* templateConst, bool isMap,
+                     int32_t kind)
+      : MBinaryInstruction(classOpcode, table, templateConst),
+        isMap_(isMap),
+        kind_(kind) {
+    setResultType(MIRType::Object);
+    templateConst->setEmittedAtUses();
+  }
+
+ public:
+  INSTRUCTION_HEADER(NewMapSetIterator)
+  TRIVIAL_NEW_WRAPPERS
+  NAMED_OPERANDS((0, table))
+
+  bool isMap() const { return isMap_; }
+  int32_t kind() const { return kind_; }
+
+  JSObject* templateObject() const {
+    return getOperand(1)->toConstant()->toObjectOrNull();
+  }
+
+  bool possiblyCalls() const override { return true; }
+};
+
 class MNewBoundFunction : public MUnaryInstruction, public NoTypePolicy::Data {
   explicit MNewBoundFunction(MConstant* templateConst)
       : MUnaryInstruction(classOpcode, templateConst) {

@@ -3461,6 +3461,16 @@ bool MapObjectSetFromIC(JSContext* cx, Handle<MapObject*> obj, HandleValue key,
   return true;
 }
 
+JSObject* NewMapIteratorFromIC(JSContext* cx, Handle<MapObject*> obj,
+                               int32_t kind) {
+  return MapIteratorObject::create(cx, obj, TableIteratorObject::Kind(kind));
+}
+
+JSObject* NewSetIteratorFromIC(JSContext* cx, Handle<SetObject*> obj,
+                               int32_t kind) {
+  return SetIteratorObject::create(cx, obj, TableIteratorObject::Kind(kind));
+}
+
 #ifdef DEBUG
 template <class T>
 static mozilla::HashNumber HashValue(JSContext* cx, T* obj,

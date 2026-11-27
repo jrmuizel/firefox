@@ -276,11 +276,13 @@ namespace jit {
   _(NewArrayOperation, js::NewArrayOperation)                                  \
   _(NewArrayWithShape, js::NewArrayWithShape)                                  \
   _(NewDateObject, js::jit::NewDateObject)                                     \
+  _(NewMapIteratorFromIC, js::jit::NewMapIteratorFromIC)                       \
   _(NewObjectOperation, js::NewObjectOperation)                                \
   _(NewPlainObjectBaselineFallback, js::NewPlainObjectBaselineFallback)        \
   _(NewPlainObjectOptimizedFallback, js::NewPlainObjectOptimizedFallback)      \
   _(NewPrivateName, js::NewPrivateName)                                        \
   _(NewRegExpStringIterator, js::NewRegExpStringIterator)                      \
+  _(NewSetIteratorFromIC, js::jit::NewSetIteratorFromIC)                       \
   _(NewStringIterator, js::NewStringIterator)                                  \
   _(NewStringObject, js::jit::NewStringObject)                                 \
   _(NewTypedArrayWithTemplateAndArray, js::NewTypedArrayWithTemplateAndArray)  \

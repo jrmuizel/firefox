@@ -421,6 +421,9 @@
 - name: NewIterator
   gen_boilerplate: false
 
+- name: NewMapSetIterator
+  gen_boilerplate: false
+
 - name: ObjectState
   gen_boilerplate: false
 

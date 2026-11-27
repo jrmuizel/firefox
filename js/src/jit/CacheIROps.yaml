@@ -1465,6 +1465,16 @@
   args:
     templateObject: ObjectField
 
+- name: NewMapSetIteratorResult
+  shared: true
+  transpile: true
+  cost_estimate: 5
+  args:
+    templateObject: ObjectField
+    table: ObjId
+    isMap: BoolImm
+    kind: Int32Imm
+
 - name: NewStringIteratorResult
   shared: true
   transpile: true

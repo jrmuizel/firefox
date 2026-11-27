@@ -19,6 +19,10 @@ inline gc::AllocKind TemplateObject::getAllocKind() const {
   return obj_->asTenured().getAllocKind();
 }
 
+inline bool TemplateObject::skipsNurseryFinalize() const {
+  return obj_->getClass()->flags & JSCLASS_SKIP_NURSERY_FINALIZE;
+}
+
 inline bool TemplateObject::isNativeObject() const {
   return obj_->is<NativeObject>();
 }

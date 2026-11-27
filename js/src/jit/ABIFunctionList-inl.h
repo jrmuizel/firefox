@@ -188,6 +188,7 @@ namespace jit {
   _(js::jit::WeakMapValueReadBarrier)                                          \
   _(js::jit::WrapObjectPure)                                                   \
   ABIFUNCTION_FUZZILLI_LIST(_)                                                 \
+  _(js::MapIteratorObject::initFromJit)                                        \
   _(js::MapIteratorObject::next)                                               \
   _(js::NativeObject::addDenseElementPure)                                     \
   _(js::NativeObject::growSlotsPure)                                           \
@@ -197,6 +198,7 @@ namespace jit {
   _(js::powi)                                                                  \
   _(js::ProxyGetProperty)                                                      \
   _(js::RoundFloat16)                                                          \
+  _(js::SetIteratorObject::initFromJit)                                        \
   _(js::SetIteratorObject::next)                                               \
   _(js::StringToNumberPure)                                                    \
   _(js::TypedArrayFillBigInt)                                                  \

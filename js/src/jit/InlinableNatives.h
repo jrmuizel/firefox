@@ -110,10 +110,13 @@
                                                    \
   _(MapConstructor)                                \
   _(MapDelete)                                     \
+  _(MapEntries)                                    \
   _(MapGet)                                        \
   _(MapHas)                                        \
+  _(MapKeys)                                       \
   _(MapSet)                                        \
   _(MapSize)                                       \
+  _(MapValues)                                     \
                                                    \
   _(MathAbs)                                       \
   _(MathFloor)                                     \
@@ -192,9 +195,11 @@
                                                    \
   _(SetConstructor)                                \
   _(SetDelete)                                     \
+  _(SetEntries)                                    \
   _(SetHas)                                        \
   _(SetAdd)                                        \
   _(SetSize)                                       \
+  _(SetValues)                                     \
                                                    \
   _(SharedArrayBufferByteLength)                   \
                                                    \

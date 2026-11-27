@@ -9421,6 +9421,57 @@ void CodeGenerator::visitNewIterator(LNewIterator* lir) {
   masm.bind(ool->rejoin());
 }
 
+void CodeGenerator::visitNewMapSetIterator(LNewMapSetIterator* lir) {
+  Register table = ToRegister(lir->table());
+  Register output = ToRegister(lir->output());
+  Register temp0 = ToRegister(lir->temp0());
+  Register temp1 = ToRegister(lir->temp1());
+  MNewMapSetIterator* mir = lir->mir();
+  int32_t kind = mir->kind();
+
+  OutOfLineCode* ool;
+  if (mir->isMap()) {
+    using Fn = JSObject* (*)(JSContext*, Handle<MapObject*>, int32_t);
+    ool = oolCallVM<Fn, NewMapIteratorFromIC>(lir, ArgList(table, Imm32(kind)),
+                                              StoreRegisterTo(output));
+  } else {
+    using Fn = JSObject* (*)(JSContext*, Handle<SetObject*>, int32_t);
+    ool = oolCallVM<Fn, NewSetIteratorFromIC>(lir, ArgList(table, Imm32(kind)),
+                                              StoreRegisterTo(output));
+  }
+
+  TemplateObject templateObject(mir->templateObject());
+  masm.createGCObject(output, temp0, templateObject, gc::Heap::Default,
+                      ool->entry());
+
+  // Link the new iterator into the table's list of iterators. Fall back to the
+  // VM call if this fails.
+  LiveRegisterSet volatileRegs = liveVolatileRegs(lir);
+  volatileRegs.addUnchecked(output);
+  volatileRegs.takeUnchecked(temp0);
+  volatileRegs.takeUnchecked(temp1);
+  masm.PushRegsInMask(volatileRegs);
+
+  masm.move32(Imm32(kind), temp1);
+  masm.setupAlignedABICall();
+  masm.passABIArg(table);
+  masm.passABIArg(output);
+  masm.passABIArg(temp1);
+  if (mir->isMap()) {
+    using Fn = bool (*)(MapObject*, MapIteratorObject*, int32_t);
+    masm.callWithABI<Fn, MapIteratorObject::initFromJit>();
+  } else {
+    using Fn = bool (*)(SetObject*, SetIteratorObject*, int32_t);
+    masm.callWithABI<Fn, SetIteratorObject::initFromJit>();
+  }
+  masm.storeCallBoolResult(temp0);
+
+  masm.PopRegsInMask(volatileRegs);
+  masm.branchIfFalseBool(temp0, ool->entry());
+
+  masm.bind(ool->rejoin());
+}
+
 void CodeGenerator::visitNewTypedArrayInline(LNewTypedArrayInline* lir) {
   Register objReg = ToRegister(lir->output());
   Register tempReg = ToRegister(lir->temp0());

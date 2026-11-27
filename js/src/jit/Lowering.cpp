@@ -168,6 +168,13 @@ void LIRGenerator::visitNewIterator(MNewIterator* ins) {
   assignSafepoint(lir, ins);
 }
 
+void LIRGenerator::visitNewMapSetIterator(MNewMapSetIterator* ins) {
+  auto* lir = new (alloc())
+      LNewMapSetIterator(useRegister(ins->table()), temp(), temp());
+  define(lir, ins);
+  assignSafepoint(lir, ins);
+}
+
 void LIRGenerator::visitNewTypedArray(MNewTypedArray* ins) {
   size_t nbytes = ins->templateObject()->byteLength();
   if (nbytes <= FixedLengthTypedArrayObject::INLINE_BUFFER_LIMIT) {

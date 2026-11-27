@@ -6540,6 +6540,29 @@ bool CacheIRCompiler::emitNewArrayIteratorResult(
   return true;
 }
 
+bool CacheIRCompiler::emitNewMapSetIteratorResult(
+    uint32_t templateObjectOffset, ObjOperandId tableId, bool isMap,
+    int32_t kind) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+
+  AutoCallVM callvm(masm, this, allocator);
+
+  Register table = allocator.useRegister(masm, tableId);
+
+  callvm.prepare();
+  masm.Push(Imm32(kind));
+  masm.Push(table);
+
+  if (isMap) {
+    using Fn = JSObject* (*)(JSContext*, Handle<MapObject*>, int32_t);
+    callvm.call<Fn, NewMapIteratorFromIC>();
+  } else {
+    using Fn = JSObject* (*)(JSContext*, Handle<SetObject*>, int32_t);
+    callvm.call<Fn, NewSetIteratorFromIC>();
+  }
+  return true;
+}
+
 bool CacheIRCompiler::emitNewStringIteratorResult(
     uint32_t templateObjectOffset) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);

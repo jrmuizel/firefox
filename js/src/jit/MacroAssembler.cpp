@@ -439,6 +439,16 @@ void MacroAssembler::createGCObject(Register obj, Register temp,
   gc::AllocKind allocKind = templateObj.getAllocKind();
   MOZ_ASSERT(gc::IsObjectAllocKind(allocKind));
 
+  // Objects whose class has JSCLASS_SKIP_NURSERY_FINALIZE don't need to be
+  // finalized when they die in the nursery. Nursery allocation only depends on
+  // the object's size, so use the equivalent non-finalized kind.
+  if (gc::IsForegroundFinalized(allocKind) &&
+      initialHeap != gc::Heap::Tenured && templateObj.skipsNurseryFinalize()) {
+    allocKind = gc::AllocKind(size_t(allocKind) -
+                              size_t(gc::FinalizeKind::Foreground));
+    MOZ_ASSERT(!gc::IsFinalizedKind(allocKind));
+  }
+
   uint32_t nDynamicSlots = 0;
   if (templateObj.isNativeObject()) {
     const TemplateNativeObject& ntemplate =

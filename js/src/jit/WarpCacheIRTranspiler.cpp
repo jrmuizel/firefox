@@ -5102,6 +5102,21 @@ bool WarpCacheIRTranspiler::emitNewIteratorResult(
   return true;
 }
 
+bool WarpCacheIRTranspiler::emitNewMapSetIteratorResult(
+    uint32_t templateObjectOffset, ObjOperandId tableId, bool isMap,
+    int32_t kind) {
+  JSObject* templateObj = tenuredObjectStubField(templateObjectOffset);
+  MDefinition* table = getOperand(tableId);
+
+  auto* templateConst = constant(ObjectValue(*templateObj));
+  auto* iter = MNewMapSetIterator::New(alloc(), table, templateConst, isMap,
+                                       kind);
+  addEffectful(iter);
+
+  pushResult(iter);
+  return resumeAfter(iter);
+}
+
 bool WarpCacheIRTranspiler::emitNewArrayIteratorResult(
     uint32_t templateObjectOffset) {
   return emitNewIteratorResult(MNewIterator::ArrayIterator,

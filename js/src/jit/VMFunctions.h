@@ -741,6 +741,11 @@ bool MapObjectSet(JSContext* cx, Handle<MapObject*> obj, HandleValue key,
 bool MapObjectSetFromIC(JSContext* cx, Handle<MapObject*> obj, HandleValue key,
                         HandleValue val, MutableHandleValue rval);
 
+JSObject* NewMapIteratorFromIC(JSContext* cx, Handle<MapObject*> obj,
+                               int32_t kind);
+JSObject* NewSetIteratorFromIC(JSContext* cx, Handle<SetObject*> obj,
+                               int32_t kind);
+
 void AssertSetObjectHash(JSContext* cx, SetObject* obj, const Value* value,
                          mozilla::HashNumber actualHash);
 void AssertMapObjectHash(JSContext* cx, MapObject* obj, const Value* value,

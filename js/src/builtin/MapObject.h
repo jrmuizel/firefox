@@ -236,6 +236,12 @@ class MapIteratorObject : public TableIteratorObject {
   static const JSFunctionSpec methods[];
   static MapIteratorObject* create(JSContext* cx, Handle<MapObject*> mapobj,
                                    Kind kind);
+  static MapIteratorObject* createTemplateObject(JSContext* cx);
+  // Initialize an iterator allocated by JIT code from a template object.
+  // Returns false (without reporting an error) if the caller must fall back
+  // to |create|. Can't GC.
+  static bool initFromJit(MapObject* mapobj, MapIteratorObject* iter,
+                          int32_t kind);
   static void finalize(JS::GCContext* gcx, JSObject* obj);
   static size_t objectMoved(JSObject* obj, JSObject* old);
 
@@ -352,6 +358,10 @@ class SetIteratorObject : public TableIteratorObject {
   static const JSFunctionSpec methods[];
   static SetIteratorObject* create(JSContext* cx, Handle<SetObject*> setobj,
                                    Kind kind);
+  static SetIteratorObject* createTemplateObject(JSContext* cx);
+  // See MapIteratorObject::initFromJit.
+  static bool initFromJit(SetObject* setobj, SetIteratorObject* iter,
+                          int32_t kind);
   static void finalize(JS::GCContext* gcx, JSObject* obj);
   static size_t objectMoved(JSObject* obj, JSObject* old);
 

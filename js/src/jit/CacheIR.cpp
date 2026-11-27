@@ -11076,6 +11076,51 @@ AttachDecision InlinableNativeIRGenerator::tryAttachWeakSetHas() {
   return AttachDecision::Attach;
 }
 
+AttachDecision InlinableNativeIRGenerator::tryAttachMapSetIterator(
+    bool isMap, int32_t kind) {
+  // Ensure |this| is a MapObject or SetObject.
+  if (!thisval_.isObject()) {
+    return AttachDecision::NoAction;
+  }
+  JSObject* thisObj = &thisval_.toObject();
+  if (isMap ? !thisObj->is<MapObject>() : !thisObj->is<SetObject>()) {
+    return AttachDecision::NoAction;
+  }
+
+  // The iterator's prototype comes from the table's realm.
+  if (thisObj->nonCCWRealm() != cx_->realm()) {
+    return AttachDecision::NoAction;
+  }
+
+  JSObject* templateObj;
+  if (isMap) {
+    templateObj = MapIteratorObject::createTemplateObject(cx_);
+  } else {
+    templateObj = SetIteratorObject::createTemplateObject(cx_);
+  }
+  if (!templateObj) {
+    cx_->recoverFromOutOfMemory();
+    return AttachDecision::NoAction;
+  }
+
+  // Initialize the input operand.
+  Int32OperandId argcId = initializeInputOperand();
+
+  // Guard callee is the iterator native function.
+  ObjOperandId calleeId = emitNativeCalleeGuard(argcId);
+
+  // Guard |this| is a MapObject or SetObject.
+  ValOperandId thisValId = loadThis(calleeId);
+  ObjOperandId objId = writer.guardToObject(thisValId);
+  emitOptimisticClassGuard(objId, thisObj,
+                           isMap ? GuardClassKind::Map : GuardClassKind::Set);
+
+  writer.newMapSetIteratorResult(templateObj, objId, isMap, kind);
+
+  trackAttached(isMap ? "MapIterator" : "SetIterator");
+  return AttachDecision::Attach;
+}
+
 AttachDecision InlinableNativeIRGenerator::tryAttachDateGetTime() {
   // Ensure |this| is a DateObject.
   if (!thisval_.isObject() || !thisval_.toObject().is<DateObject>()) {
@@ -13798,6 +13843,12 @@ AttachDecision InlinableNativeIRGenerator::tryAttachStub() {
       return tryAttachSetAdd();
     case InlinableNative::SetSize:
       return tryAttachSetSize();
+    case InlinableNative::SetValues:
+      return tryAttachMapSetIterator(
+          /* isMap = */ false, int32_t(TableIteratorObject::Kind::Values));
+    case InlinableNative::SetEntries:
+      return tryAttachMapSetIterator(
+          /* isMap = */ false, int32_t(TableIteratorObject::Kind::Entries));
 
     // Map natives.
     case InlinableNative::MapConstructor:
@@ -13812,6 +13863,15 @@ AttachDecision InlinableNativeIRGenerator::tryAttachStub() {
       return tryAttachMapSet();
     case InlinableNative::MapSize:
       return tryAttachMapSize();
+    case InlinableNative::MapKeys:
+      return tryAttachMapSetIterator(
+          /* isMap = */ true, int32_t(TableIteratorObject::Kind::Keys));
+    case InlinableNative::MapValues:
+      return tryAttachMapSetIterator(
+          /* isMap = */ true, int32_t(TableIteratorObject::Kind::Values));
+    case InlinableNative::MapEntries:
+      return tryAttachMapSetIterator(
+          /* isMap = */ true, int32_t(TableIteratorObject::Kind::Entries));
 
     // Date natives and intrinsics.
     case InlinableNative::Date:
