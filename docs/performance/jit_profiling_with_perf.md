@@ -38,7 +38,7 @@ Environment variables that must be defined for perf JIT profiling:
 `IONPERF=ir` will enable IR annotation.\
 `IONPERF=ir-ops` will enable IR annotation with operand support. **Requires --enable-jitspew** and adds additional overhead to "ir".\
 `IONPERF=ir-graph` will output the full IR for interactive visualization. **Requires --enable-jitspew** and adds additional overhead to "ir".\
-`IONPERF=src` will enable source code annotation **only if** perf can read the source file locally. Only really works well in the JS shell.
+`IONPERF=src` will enable source code annotation when the profile is viewed with [samply](./jit_profiling_with_samply.md). `perf` doesn't support the jitdump records this uses, and only shows function names.
 
 ## Profiling the JS shell
 

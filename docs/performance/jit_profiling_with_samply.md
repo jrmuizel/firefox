@@ -67,17 +67,17 @@ filesystem could help reduce overhead.
   - `IONPERF=ir` will enable IR annotation.
   - `IONPERF=ir-ops` will enable IR annotation with operand support. **Requires
   --enable-jitspew** and adds additional overhead to "ir".
-  - `IONPERF=src` will enable source code annotation. With samply, this works
-  well in most cases. When using `perf annotate`, it only works if perf can read
-  the source file locally, so it only really works well in the JS shell.
+  - `IONPERF=src` will enable source code annotation and information about
+  inlined functions. This uses a jitdump extension, so it needs a samply version
+  that supports `SAMPLY_JIT_CODE_DEBUG_INFO2` records. `perf` doesn't support
+  them, so `perf annotate` won't show source code.
 
 The following environment variables and flags are useful, too:
 
 `JIT_OPTION_onlyInlineSelfHosted=true` and `--only-inline-selfhosted` (for the
 browser and the shell, respectively) make it so that all function calls show up
-in the profile, by disabling inlining. In the future, we hope to have inlining
-information in Jitdump so that we can see inlined JS function without disabling
-inlining.
+in the profile, by disabling inlining. This isn't needed when using
+`IONPERF=src` with a samply version that can show inlined JS functions.
 
 `MOZ_DISABLE_CONTENT_SANDBOX=1` is needed when profiling the browser, so that
 content processes can write the Jitdump file to the disk.

@@ -22,7 +22,10 @@ enum {
   JIT_CODE_MOVE,
   JIT_CODE_DEBUG_INFO,
   JIT_CODE_CLOSE,
-  JIT_CODE_UNWINDING_INFO
+  JIT_CODE_UNWINDING_INFO,
+
+  // Extension understood by samply, see SamplyJitCodeDebugInfo2Record.
+  SAMPLY_JIT_CODE_DEBUG_INFO2 = 827346260
 };
 
 // File header
@@ -71,6 +74,46 @@ struct JitDumpDebugEntry {
   uint32_t line;
   uint32_t discrim;
 };
+
+// A more compact replacement for JitDumpDebugRecord which also describes
+// inlined calls. This is an extension to the jitdump format; samply implements
+// it, and perf skips it.
+//
+// Followed by |code_offset_count| SamplyCodeOffsetRecords sorted by offset,
+// |source_position_count| SamplySourcePositions, and |string_count|
+// nul-terminated UTF-8 strings. Like the other debug records, it has to precede
+// the load record for the same code.
+struct SamplyJitCodeDebugInfo2Record {
+  JitDumpRecordHeader header;
+
+  uint64_t code_addr;
+  uint64_t code_offset_count;
+  uint64_t source_position_count;
+  uint64_t string_count;
+};
+
+// Maps the code from |code_offset| up to the next record's offset to a source
+// position.
+struct SamplyCodeOffsetRecord {
+  uint32_t code_offset;      // Relative to the record's |code_addr|.
+  uint32_t source_position;  // Index into the source positions.
+};
+
+// All lines and columns are 1-based, with 0 meaning unknown.
+struct SamplySourcePosition {
+  int32_t caller_index;    // Index of the call site's source position if this is
+                           // in an inlined function, -1 otherwise.
+  uint32_t function_name;  // Index into the strings.
+  int32_t file;            // Index into the strings, or -1 if unknown.
+  uint32_t function_start_line;
+  uint32_t function_start_column;
+  uint32_t line;
+  uint32_t column;
+};
+
+static_assert(sizeof(SamplyJitCodeDebugInfo2Record) == 48);
+static_assert(sizeof(SamplyCodeOffsetRecord) == 8);
+static_assert(sizeof(SamplySourcePosition) == 28);
 
 }  // namespace jit
 }  // namespace js

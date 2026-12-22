@@ -31,10 +31,12 @@ struct CodeMetadata;
 
 namespace jit {
 
+class BytecodeSite;
 class CompileRuntime;
 class JitCode;
 class BacktrackingAllocator;
 class CompilerFrameInfo;
+class InlineScriptTree;
 class MacroAssembler;
 class MBasicBlock;
 class MIRGraph;
@@ -57,6 +59,10 @@ struct JitCodeDesc {
   uint32_t sourceId = 0;
   uint32_t line = 0;
   uint32_t column = 0;
+
+  // The name of the JSScript's function, without the tier and stub names that
+  // are part of |name|. Null when this code doesn't belong to a JSScript.
+  JS::UniqueChars functionName;
 
   JitCodeDesc() = default;
   explicit JitCodeDesc(JS::UniqueChars&& name) : name(std::move(name)) {}
@@ -81,16 +87,21 @@ bool PerfEnabled();
 
 class PerfSpewer {
  protected:
-  // An entry to insert into the DEBUG_INFO jitdump record. It maps from a code
+  // An entry to insert into the debug info jitdump record. It maps from a code
   // offset (relative to startOffset_) to a line number and column number.
   struct DebugEntry {
     constexpr DebugEntry() : offset(0), line(0), column(0) {}
-    constexpr DebugEntry(uint32_t offset_, uint32_t line_, uint32_t column_ = 0)
-        : offset(offset_), line(line_), column(column_) {}
+    constexpr DebugEntry(uint32_t offset_, uint32_t line_, uint32_t column_ = 0,
+                         const InlineScriptTree* tree_ = nullptr)
+        : offset(offset_), line(line_), column(column_), tree(tree_) {}
 
     uint32_t offset;
     uint32_t line;
     uint32_t column;
+
+    // The function that line and column are in, or null if it's the function
+    // being compiled. Owned by the compilation's LifoAlloc.
+    const InlineScriptTree* tree = nullptr;
   };
 
   // The debug records for this perf spewer.
@@ -120,20 +131,26 @@ class PerfSpewer {
   void recordOpcode(uint32_t offset, uint32_t opcode, JS::UniqueChars&& str);
   void recordOpcode(uint32_t offset, JS::UniqueChars&& str);
 
-  // Save the debugInfo_ vector to the JIT dump file.
+  // Save the debugInfo_ vector to the JIT dump file, as lines in |filename|.
   void saveDebugInfo(const char* filename, uintptr_t base,
                      AutoLockPerfSpewer& lock);
 
+  // Save the debugInfo_ vector to the JIT dump file, as source positions in the
+  // function described by |desc| and the functions inlined into it.
+  void saveSourceDebugInfo(JSContext* cx, const JitCodeDesc& desc,
+                           uintptr_t base, AutoLockPerfSpewer& lock);
+
   // Save the generated IR file, if any, and the debug info to the JIT dump
   // file.
-  void saveJitCodeDebugInfo(JSScript* script, JitCode* code,
-                            AutoLockPerfSpewer& lock);
+  void saveJitCodeDebugInfo(JSContext* cx, const JitCodeDesc& desc,
+                            JitCode* code, AutoLockPerfSpewer& lock);
 
   // Save the generated IR file, if any, and the debug info to the JIT dump
   // file.
   void saveWasmCodeDebugInfo(uintptr_t codeBase, AutoLockPerfSpewer& lock);
 
-  void saveJSProfile(JitCode* code, JitCodeDesc& desc, JSScript* script);
+  // |cx| may be null if |desc| has no function name.
+  void saveJSProfile(JSContext* cx, JitCode* code, JitCodeDesc& desc);
   void saveWasmProfile(uintptr_t codeBase, size_t codeSize, JitCodeDesc& desc);
 
   virtual void disable(AutoLockPerfSpewer& lock);
@@ -224,6 +241,9 @@ class IonPerfSpewer : public PerfSpewer {
   void recordPass(const char* pass, MIRGraph* graph,
                   BacktrackingAllocator* ra = nullptr);
   void recordInstruction(MacroAssembler& masm, LInstruction* ins);
+
+  // Record that the code emitted from here on belongs to |site|.
+  void recordBytecodeSite(MacroAssembler& masm, const BytecodeSite* site);
 
   void saveJSProfile(JSContext* cx, JSScript* script, JitCode* code);
   void saveWasmProfile(uintptr_t codeBase, size_t codeSize,

@@ -318,6 +318,8 @@ bool CodeGeneratorShared::addNativeToBytecodeEntry(const BytecodeSite* site) {
   MOZ_ASSERT(site->tree());
   MOZ_ASSERT(site->pc());
 
+  perfSpewer().recordBytecodeSite(masm, site);
+
   // Skip the table entirely if profiling is not enabled.
   if (!isProfilerInstrumentationEnabled()) {
     return true;

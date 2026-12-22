@@ -64,6 +64,7 @@ pid_t gettid_pthread() {
 #include "jit/BaselineFrameInfo.h"
 #include "jit/CacheIR.h"
 #include "jit/CompileWrappers.h"
+#include "jit/InlineScriptTree.h"
 #include "jit/Jitdump.h"
 #include "jit/JitSpewer.h"
 #include "jit/LIR.h"
@@ -500,28 +501,12 @@ void IonPerfSpewer::recordPass(const char* pass, MIRGraph* graph,
 }
 
 void IonPerfSpewer::recordInstruction(MacroAssembler& masm, LInstruction* ins) {
+  // Source positions are recorded by recordBytecodeSite instead.
+  if (perfSrcEnabled() || !PerfIREnabled()) {
+    return;
+  }
+
   uint32_t offset = masm.currentOffset() - startOffset_;
-
-  if (perfSrcEnabled()) {
-    uint32_t line = 0;
-    uint32_t column = 0;
-    if (MDefinition* mir = ins->mirRaw()) {
-      jsbytecode* pc = mir->trackedSite()->pc();
-      JSScript* script = mir->trackedSite()->script();
-      JS::LimitedColumnNumberOneOrigin colno;
-      line = PCToLineNumber(script, pc, &colno);
-      column = colno.oneOriginValue();
-    }
-
-    if (!debugInfo_.emplaceBack(offset, line, column)) {
-      disable();
-    }
-    return;
-  }
-
-  if (!PerfIREnabled()) {
-    return;
-  }
 
 #ifdef JS_JITSPEW
   if (PerfIRGraphEnabled()) {
@@ -546,6 +531,21 @@ void IonPerfSpewer::recordInstruction(MacroAssembler& masm, LInstruction* ins) {
 #endif
 
   recordOpcode(offset, static_cast<uint32_t>(op), std::move(opcodeStr));
+}
+
+void IonPerfSpewer::recordBytecodeSite(MacroAssembler& masm,
+                                       const BytecodeSite* site) {
+  if (!perfSrcEnabled()) {
+    return;
+  }
+
+  uint32_t offset = masm.currentOffset() - startOffset_;
+  JS::LimitedColumnNumberOneOrigin column;
+  uint32_t line = PCToLineNumber(site->script(), site->pc(), &column);
+  if (!debugInfo_.emplaceBack(offset, line, column.oneOriginValue(),
+                              site->tree())) {
+    disable();
+  }
 }
 
 #ifdef JS_JITSPEW
@@ -952,25 +952,34 @@ void PerfSpewer::saveDebugInfo(const char* filename, uintptr_t base,
 #endif
 }
 
+// Returns "*" for scripts without a name, or null on OOM.
+static UniqueChars GetFunctionName(JSContext* cx, JSScript* script) {
+  if (script->function() && script->function()->maybePartialDisplayAtom()) {
+    UniqueChars name = AtomToPrintableString(
+        cx, script->function()->maybePartialDisplayAtom());
+    if (name) {
+      return name;
+    }
+    JS_ClearPendingException(cx);
+  }
+  return DuplicateString("*");
+}
+
 static JitCodeDesc GetFunctionDesc(const char* tierName, JSContext* cx,
                                    JSScript* script,
                                    const char* stubName = nullptr) {
   MOZ_ASSERT(script && tierName && cx);
-  UniqueChars funName;
-  if (script->function() && script->function()->maybePartialDisplayAtom()) {
-    funName = AtomToPrintableString(
-        cx, script->function()->maybePartialDisplayAtom());
-    if (!funName) {
-      JS_ClearPendingException(cx);
-    }
+  JitCodeDesc desc;
+  desc.functionName = GetFunctionName(cx, script);
+  if (!desc.functionName) {
+    return desc;
   }
 
-  JitCodeDesc desc;
   if (stubName) {
     desc.name = JS_smprintf("%s: %s : %s", tierName, stubName,
-                            funName ? funName.get() : "*");
+                            desc.functionName.get());
   } else {
-    desc.name = JS_smprintf("%s: %s", tierName, funName ? funName.get() : "*");
+    desc.name = JS_smprintf("%s: %s", tierName, desc.functionName.get());
   }
 
   if (script->filename()) {
@@ -982,8 +991,241 @@ static JitCodeDesc GetFunctionDesc(const char* tierName, JSContext* cx,
   return desc;
 }
 
-void PerfSpewer::saveJitCodeDebugInfo(JSScript* script, JitCode* code,
-                                      AutoLockPerfSpewer& lock) {
+#ifdef JS_ION_PERF
+namespace {
+
+// Builds and writes a SAMPLY_JIT_CODE_DEBUG_INFO2 record.
+//
+// All fallible methods return false on OOM.
+class MOZ_STACK_CLASS SamplyDebugInfoWriter {
+  // Every field of a SamplySourcePosition other than the line and column.
+  struct Frame {
+    int32_t callerIndex;
+    uint32_t functionName;
+    int32_t file;
+    uint32_t startLine;
+    uint32_t startColumn;
+  };
+
+  struct SourcePositionHasher {
+    using Lookup = SamplySourcePosition;
+    static HashNumber hash(const Lookup& pos) {
+      return mozilla::HashBytes(&pos, sizeof(pos));
+    }
+    static bool match(const SamplySourcePosition& a, const Lookup& b) {
+      return memcmp(&a, &b, sizeof(a)) == 0;
+    }
+  };
+
+  Vector<SamplyCodeOffsetRecord, 0, SystemAllocPolicy> codeOffsets_;
+
+  Vector<SamplySourcePosition, 0, SystemAllocPolicy> positions_;
+  HashMap<SamplySourcePosition, uint32_t, SourcePositionHasher,
+          SystemAllocPolicy>
+      positionIndexes_;
+
+  Vector<const char*, 0, SystemAllocPolicy> strings_;
+  HashMap<const char*, uint32_t, mozilla::CStringHasher, SystemAllocPolicy>
+      stringIndexes_;
+
+  // Keeps the names of the inlined functions in strings_ alive.
+  Vector<UniqueChars, 0, SystemAllocPolicy> inlinedNames_;
+
+  Frame outermostFrame_ = {};
+  HashMap<const InlineScriptTree*, Frame,
+          DefaultHasher<const InlineScriptTree*>, SystemAllocPolicy>
+      inlinedFrames_;
+
+  // |str| must outlive this writer.
+  [[nodiscard]] bool addString(const char* str, uint32_t* index) {
+    auto p = stringIndexes_.lookupForAdd(str);
+    if (!p) {
+      if (!stringIndexes_.add(p, str, strings_.length()) ||
+          !strings_.append(str)) {
+        return false;
+      }
+    }
+    *index = p->value();
+    return true;
+  }
+
+  [[nodiscard]] bool makeFrame(int32_t callerIndex, const char* functionName,
+                               const char* filename, uint32_t startLine,
+                               uint32_t startColumn, Frame* frame) {
+    *frame = {callerIndex, 0, -1, 0, 0};
+    if (!addString(functionName, &frame->functionName)) {
+      return false;
+    }
+    if (filename) {
+      uint32_t file;
+      if (!addString(filename, &file)) {
+        return false;
+      }
+      frame->file = int32_t(file);
+      frame->startLine = startLine;
+      frame->startColumn = startColumn;
+    }
+    return true;
+  }
+
+  [[nodiscard]] bool addPosition(const Frame& frame, uint32_t line,
+                                 uint32_t column, uint32_t* index) {
+    SamplySourcePosition pos = {frame.callerIndex, frame.functionName,
+                                frame.file,        frame.startLine,
+                                frame.startColumn, line,
+                                column};
+    auto p = positionIndexes_.lookupForAdd(pos);
+    if (!p) {
+      if (!positionIndexes_.add(p, pos, positions_.length()) ||
+          !positions_.append(pos)) {
+        return false;
+      }
+    }
+    *index = p->value();
+    return true;
+  }
+
+  [[nodiscard]] bool getFrame(JSContext* cx, const InlineScriptTree* tree,
+                              Frame* frame) {
+    if (!tree || tree->isOutermostCaller()) {
+      *frame = outermostFrame_;
+      return true;
+    }
+    if (auto p = inlinedFrames_.lookup(tree)) {
+      *frame = p->value();
+      return true;
+    }
+
+    const InlineScriptTree* caller = tree->caller();
+    Frame callerFrame;
+    if (!getFrame(cx, caller, &callerFrame)) {
+      return false;
+    }
+    JS::LimitedColumnNumberOneOrigin callColumn;
+    uint32_t callLine =
+        PCToLineNumber(caller->script(), tree->callerPc(), &callColumn);
+    uint32_t callerIndex;
+    if (!addPosition(callerFrame, callLine, callColumn.oneOriginValue(),
+                     &callerIndex)) {
+      return false;
+    }
+
+    JSScript* script = tree->script();
+    UniqueChars name = GetFunctionName(cx, script);
+    if (!name || !inlinedNames_.append(std::move(name))) {
+      return false;
+    }
+    return makeFrame(int32_t(callerIndex), inlinedNames_.back().get(),
+                     script->filename(), script->lineno(),
+                     script->column().oneOriginValue(), frame) &&
+           inlinedFrames_.putNew(tree, *frame);
+  }
+
+ public:
+  // |desc| must outlive this writer.
+  [[nodiscard]] bool init(const JitCodeDesc& desc) {
+    MOZ_ASSERT(desc.functionName);
+    return makeFrame(-1, desc.functionName.get(), desc.filename, desc.line,
+                     desc.column, &outermostFrame_);
+  }
+
+  // Offsets have to be strictly increasing. |tree| is null for positions in the
+  // function passed to init(), and |cx| is only needed if it isn't.
+  [[nodiscard]] bool addCodeOffset(JSContext* cx, uint32_t offset,
+                                   const InlineScriptTree* tree, uint32_t line,
+                                   uint32_t column) {
+    MOZ_ASSERT_IF(!codeOffsets_.empty(),
+                  codeOffsets_.back().code_offset < offset);
+    Frame frame;
+    uint32_t position;
+    if (!getFrame(cx, tree, &frame) ||
+        !addPosition(frame, line, column, &position)) {
+      return false;
+    }
+    if (!codeOffsets_.empty() &&
+        codeOffsets_.back().source_position == position) {
+      return true;
+    }
+    return codeOffsets_.append(SamplyCodeOffsetRecord{offset, position});
+  }
+
+  void write(uintptr_t base, AutoLockPerfSpewer& lock) {
+    size_t codeOffsetsSize = codeOffsets_.length() * sizeof(codeOffsets_[0]);
+    size_t positionsSize = positions_.length() * sizeof(positions_[0]);
+    size_t stringsSize = 0;
+    for (const char* str : strings_) {
+      stringsSize += strlen(str) + 1;
+    }
+
+    SamplyJitCodeDebugInfo2Record record = {};
+    record.header.id = SAMPLY_JIT_CODE_DEBUG_INFO2;
+    record.header.total_size =
+        sizeof(record) + codeOffsetsSize + positionsSize + stringsSize;
+    record.header.timestamp = GetMonotonicTimestamp();
+    record.code_addr = uint64_t(base);
+    record.code_offset_count = codeOffsets_.length();
+    record.source_position_count = positions_.length();
+    record.string_count = strings_.length();
+
+    WriteToJitDumpFile(&record, sizeof(record), lock);
+    WriteToJitDumpFile(codeOffsets_.begin(), codeOffsetsSize, lock);
+    WriteToJitDumpFile(positions_.begin(), positionsSize, lock);
+    for (const char* str : strings_) {
+      WriteToJitDumpFile(str, strlen(str) + 1, lock);
+    }
+  }
+};
+
+}  // namespace
+#endif
+
+void PerfSpewer::saveSourceDebugInfo(JSContext* cx, const JitCodeDesc& desc,
+                                     uintptr_t base, AutoLockPerfSpewer& lock) {
+#ifdef JS_ION_PERF
+  if (!IsPerfProfiling()) {
+    return;
+  }
+
+  SamplyDebugInfoWriter writer;
+  if (!writer.init(desc)) {
+    disable(lock);
+    return;
+  }
+
+  // Attribute code before the first entry, i.e. the prologue, to the start of
+  // the function. If there are no entries at all, the position is unknown.
+  if (debugInfo_.empty()) {
+    if (!writer.addCodeOffset(cx, 0, nullptr, 0, 0)) {
+      disable(lock);
+      return;
+    }
+  } else if (debugInfo_[0].offset > 0) {
+    if (!writer.addCodeOffset(cx, 0, nullptr, desc.line, desc.column)) {
+      disable(lock);
+      return;
+    }
+  }
+
+  for (size_t i = 0; i < debugInfo_.length(); i++) {
+    const DebugEntry& entry = debugInfo_[i];
+    // Skip entries that no code was generated for.
+    if (i + 1 < debugInfo_.length() &&
+        debugInfo_[i + 1].offset == entry.offset) {
+      continue;
+    }
+    if (!writer.addCodeOffset(cx, entry.offset, entry.tree, entry.line,
+                              entry.column)) {
+      disable(lock);
+      return;
+    }
+  }
+
+  writer.write(base, lock);
+#endif
+}
+
+void PerfSpewer::saveJitCodeDebugInfo(JSContext* cx, const JitCodeDesc& desc,
+                                      JitCode* code, AutoLockPerfSpewer& lock) {
   MOZ_ASSERT(code);
 
   // We should be done with the temp IR file, if we were using it.
@@ -996,10 +1238,10 @@ void PerfSpewer::saveJitCodeDebugInfo(JSScript* script, JitCode* code,
     return;
   }
 
-  if (!PerfSrcEnabled() || !script || !script->filename()) {
+  if (!PerfSrcEnabled() || !desc.functionName) {
     return;
   }
-  saveDebugInfo(script->filename(), uintptr_t(code->raw()), lock);
+  saveSourceDebugInfo(cx, desc, uintptr_t(code->raw()), lock);
 }
 
 void PerfSpewer::saveWasmCodeDebugInfo(uintptr_t base,
@@ -1013,15 +1255,15 @@ void PerfSpewer::saveWasmCodeDebugInfo(uintptr_t base,
   saveDebugInfo(irFileName_.get(), base, lock);
 }
 
-void PerfSpewer::saveJSProfile(JitCode* code, JitCodeDesc& desc,
-                               JSScript* script) {
+void PerfSpewer::saveJSProfile(JSContext* cx, JitCode* code,
+                               JitCodeDesc& desc) {
   MOZ_ASSERT(code && desc);
   AutoLockPerfSpewer lock;
   if (!PerfEnabled()) {
     return;
   }
 
-  saveJitCodeDebugInfo(script, code, lock);
+  saveJitCodeDebugInfo(cx, desc, code, lock);
   CollectJitCodeInfo(desc, code, lock);
 }
 
@@ -1135,7 +1377,7 @@ void IonICPerfSpewer::saveProfile(JSContext* cx, JSScript* script,
     disable();
     return;
   }
-  PerfSpewer::saveJSProfile(code, desc, script);
+  PerfSpewer::saveJSProfile(cx, code, desc);
 }
 
 void BaselineICPerfSpewer::saveProfile(JitCode* code, const char* stubName) {
@@ -1147,7 +1389,7 @@ void BaselineICPerfSpewer::saveProfile(JitCode* code, const char* stubName) {
     disable();
     return;
   }
-  PerfSpewer::saveJSProfile(code, desc, nullptr);
+  PerfSpewer::saveJSProfile(nullptr, code, desc);
 }
 
 void BaselinePerfSpewer::saveProfile(JSContext* cx, JSScript* script,
@@ -1160,7 +1402,7 @@ void BaselinePerfSpewer::saveProfile(JSContext* cx, JSScript* script,
     disable();
     return;
   }
-  PerfSpewer::saveJSProfile(code, desc, script);
+  PerfSpewer::saveJSProfile(cx, code, desc);
 }
 
 JitCodeSourceInfoVector PerfSpewer::extractSourceInfo() const {
@@ -1234,7 +1476,7 @@ void BaselineInterpreterPerfSpewer::saveProfile(JitCode* code) {
     if (!desc) {
       return;
     }
-    PerfSpewer::saveJSProfile(code, desc, nullptr);
+    PerfSpewer::saveJSProfile(nullptr, code, desc);
     return;
   }
 
@@ -1301,7 +1543,7 @@ void IonPerfSpewer::saveJSProfile(JSContext* cx, JSScript* script,
     disable();
     return;
   }
-  PerfSpewer::saveJSProfile(code, desc, script);
+  PerfSpewer::saveJSProfile(cx, code, desc);
 }
 
 void IonPerfSpewer::saveWasmProfile(uintptr_t codeBase, size_t codeSize,
@@ -1350,6 +1592,18 @@ static void CollectJitCodeProfile(uintptr_t base, uint64_t size,
     DisablePerfSpewer(lock);
     return;
   }
+
+#ifdef JS_ION_PERF
+  if (PerfSrcEnabled() && IsPerfProfiling() && desc.functionName) {
+    SamplyDebugInfoWriter writer;
+    if (!writer.init(desc) || !writer.addCodeOffset(nullptr, 0, nullptr, 0, 0)) {
+      DisablePerfSpewer(lock);
+      return;
+    }
+    writer.write(base, lock);
+  }
+#endif
+
   PerfSpewer::CollectJitCodeInfo(desc, reinterpret_cast<void*>(base), size,
                                  lock);
 }
